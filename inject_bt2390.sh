@@ -21,24 +21,24 @@ echo 0 > /sys/module/am_vecm/parameters/hdr_flag
 echo 0 > /sys/module/am_vecm/parameters/sdr_saturation_offset
 echo 0,0 > /sys/module/am_vecm/parameters/extra_sat_lut
 
-# 4. 全开硬件直方图与白场/黑场拉伸 (DNLP v3)
+# 4. 硬件直方图与白场/黑场拉伸 (默认关闭 DNLP 与拉伸，避免低亮人脸过饱和)
 echo 3 > /sys/module/am_vecm/parameters/ve_dnlp_method
 echo 1 > /sys/module/am_vecm/parameters/dnlp_respond
-echo 0x1 > /sys/class/amvecm/dnlp
-echo 1 > /sys/module/am_vecm/parameters/dnlp_en
-echo 1 > /sys/module/am_vecm/parameters/dnlp_en_2
+echo 0x0 > /sys/class/amvecm/dnlp
+echo 0 > /sys/module/am_vecm/parameters/dnlp_en
+echo 0 > /sys/module/am_vecm/parameters/dnlp_en_2
 echo 8 > /sys/module/am_vecm/parameters/dnlp_adj_level
 echo 8 > /sys/module/am_vecm/parameters/ve_dnlp_adj_level
 echo 255 > /sys/module/am_vecm/parameters/ve_dnlp_strength
-echo 16 > /sys/module/am_vecm/parameters/ve_dnlp_whtext
-echo 16 > /sys/module/am_vecm/parameters/ve_dnlp_set_wext
-echo 8 > /sys/module/am_vecm/parameters/ve_dnlp_blkext
-echo 8 > /sys/module/am_vecm/parameters/ve_dnlp_set_bext
+echo 0 > /sys/module/am_vecm/parameters/ve_dnlp_whtext
+echo 0 > /sys/module/am_vecm/parameters/ve_dnlp_set_wext
+echo 0 > /sys/module/am_vecm/parameters/ve_dnlp_blkext
+echo 0 > /sys/module/am_vecm/parameters/ve_dnlp_set_bext
 
-# 5. 高光放大 1.10x 矩阵系数 (VPP_LUT_OETF=8, VPP_MATRIX_EOTF=16)
-echo "3741,-1324,-164,-281,2552,-19,-41,-227,2520,1" > /sys/module/am_vecm/parameters/video_eotf_coeff
+# 5. 线性曝光 1.50x + 75% 均衡色域矩阵系数 (VPP_LUT_OETF=8, VPP_MATRIX_EOTF=16)
+echo "2384,-764,-84,-160,1705,-10,-29,-146,1710,0" > /sys/module/am_vecm/parameters/video_eotf_coeff
 echo 8 > /sys/module/am_vecm/parameters/reload_lut
 echo 16 > /sys/module/am_vecm/parameters/reload_mtx
 
-# 6. 反差对比度 35 (最后写入，防止驱动覆盖)
-echo 35 > /sys/class/video/contrast
+# 6. 视频对比度默认 0 (避免 YUV 对比度压暗低亮人脸并拉高饱和度)
+echo 0 > /sys/class/video/contrast

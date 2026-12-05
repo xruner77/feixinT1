@@ -50,19 +50,20 @@ public class ZoomService extends Service {
         try {
             SharedPreferences prefs = getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
             final int b = prefs.getInt("brightness", 0);
-            final int c = prefs.getInt("contrast", 35);
+            final int c = prefs.getInt("contrast_v2", 0);
             final int s = prefs.getInt("saturation", 0);
             final int h = prefs.getInt("hue", 0);
-            final int d = prefs.getInt("dnlp", 1);
+            final int d = prefs.getInt("dnlp_v2", 0);
             final int cm = prefs.getInt("cm_v2", 0);
-            final int eotf = Math.min(250, prefs.getInt("eotf", 110));
-            final int bext = prefs.getInt("bext", 8);
+            final int eotf = Math.max(100, Math.min(350, prefs.getInt("eotf_v2", 150)));
+            final int gamut = Math.max(0, Math.min(100, prefs.getInt("gamut", 75)));
+            final int bext = prefs.getInt("bext_v2", 0);
             final int dither = prefs.getInt("dither", 1);
             final int nr10 = prefs.getInt("nr10", 1);
             final int bt2390 = prefs.getInt("bt2390", 1);
             final int kfactor = prefs.getInt("kfactor_v2", 0);
             final int sdrsat = Math.max(-30, Math.min(60, prefs.getInt("sdrsat_v3", 0)));
-            final int whtext = Math.max(0, Math.min(200, prefs.getInt("whtext", 16)));
+            final int whtext = Math.max(0, Math.min(200, prefs.getInt("whtext_v2", 0)));
 
             // Pre-set in-memory tracking so status API is instantly accurate
             AdbClient.setCurBrightness(b);
@@ -72,6 +73,7 @@ public class ZoomService extends Service {
             AdbClient.setCurDnlp(d);
             AdbClient.setCurCm(cm);
             AdbClient.setCurEotf(eotf);
+            AdbClient.setCurGamut(gamut);
             AdbClient.setCurBext(bext);
             AdbClient.setCurDither(dither);
             AdbClient.setCurNr10(nr10);
@@ -89,12 +91,13 @@ public class ZoomService extends Service {
                         final int b = AdbClient.getCurBrightness(), c = AdbClient.getCurContrast();
                         final int s = AdbClient.getCurSaturation(), h = AdbClient.getCurHue();
                         final int d = AdbClient.getCurDnlp(), cm = AdbClient.getCurCm();
-                        final int eotf = AdbClient.getCurEotf(), bext = AdbClient.getCurBext();
+                        final int eotf = AdbClient.getCurEotf(), gamut = AdbClient.getCurGamut();
+                        final int bext = AdbClient.getCurBext();
                         final int dither = AdbClient.getCurDither(), nr10 = AdbClient.getCurNr10();
                         final int bt2390 = AdbClient.getCurBt2390();
                         final int kf = AdbClient.getCurKneeFactor(), ss = AdbClient.getCurSdrSat();
                         final int wt = AdbClient.getCurWhtext();
-                        Log.i(TAG, "Applying restored PQ to hardware: b=" + b + ", c=" + c + ", s=" + s + ", h=" + h + ", d=" + d + ", cm=" + cm + ", eotf=" + eotf + ", bext=" + bext + ", kf=" + kf + ", ss=" + ss + ", wt=" + wt);
+                        Log.i(TAG, "Applying restored PQ to hardware: b=" + b + ", c=" + c + ", s=" + s + ", h=" + h + ", d=" + d + ", cm=" + cm + ", eotf=" + eotf + ", gamut=" + gamut + ", bext=" + bext + ", kf=" + kf + ", ss=" + ss + ", wt=" + wt);
                         if (bt2390 == 1) {
                             AdbClient.setBt2390(1);
                         } else {
@@ -287,7 +290,7 @@ public class ZoomService extends Service {
                                     savePqPref("brightness", 0);
                                 } else if ("contrast".equals(item)) {
                                     AdbClient.setContrast(0);
-                                    savePqPref("contrast", 0);
+                                    savePqPref("contrast_v2", 0);
                                 } else if ("saturation".equals(item)) {
                                     AdbClient.setSaturation(0);
                                     savePqPref("saturation", 0);
@@ -297,10 +300,10 @@ public class ZoomService extends Service {
                                 } else if ("all".equals(item)) {
                                     AdbClient.resetAllPq();
                                     savePqPref("brightness", 0);
-                                    savePqPref("contrast", 0);
+                                    savePqPref("contrast_v2", 0);
                                     savePqPref("saturation", 0);
                                     savePqPref("hue", 0);
-                                    savePqPref("dnlp", 0);
+                                    savePqPref("dnlp_v2", 0);
                                     savePqPref("cm_v2", 0);
                                 }
                                 sendJson(out, "{\"status\":\"ok\",\"action\":\"reset\",\"item\":\"" + item + "\"}");
@@ -312,7 +315,7 @@ public class ZoomService extends Service {
                             } else if ("contrast".equals(type) && valStr != null) {
                                 int val = Integer.parseInt(valStr);
                                 String r = AdbClient.setContrast(val);
-                                savePqPref("contrast", val);
+                                savePqPref("contrast_v2", val);
                                 sendPqResult(out, "contrast", val, r);
                             } else if ("saturation".equals(type) && valStr != null) {
                                 int val = Integer.parseInt(valStr);
@@ -327,7 +330,7 @@ public class ZoomService extends Service {
                             } else if ("dnlp".equals(type) && valStr != null) {
                                 int val = Integer.parseInt(valStr);
                                 String r = AdbClient.setDnlp(val);
-                                savePqPref("dnlp", val);
+                                savePqPref("dnlp_v2", val);
                                 sendPqResult(out, "dnlp", val, r);
                             } else if ("cm".equals(type) && valStr != null) {
                                 int val = Integer.parseInt(valStr);
@@ -337,12 +340,29 @@ public class ZoomService extends Service {
                             } else if ("eotf".equals(type) && valStr != null) {
                                 int val = Integer.parseInt(valStr);
                                 String r = AdbClient.setEotf(val);
-                                savePqPref("eotf", val);
-                                sendPqResult(out, "eotf", val, r);
+                                savePqPref("eotf_v2", AdbClient.getCurEotf());
+                                sendPqResult(out, "eotf", AdbClient.getCurEotf(), r);
+                            } else if ("gamut".equals(type) && valStr != null) {
+                                int val = Integer.parseInt(valStr);
+                                String r = AdbClient.setGamut(val);
+                                savePqPref("gamut", AdbClient.getCurGamut());
+                                sendPqResult(out, "gamut", AdbClient.getCurGamut(), r);
+                            } else if ("autoeotf".equals(type)) {
+                                String r = AdbClient.applyAutoEotf();
+                                savePqPref("eotf_v2", AdbClient.getCurEotf());
+                                if (r != null && r.startsWith("OK:")) {
+                                    String[] ps = r.split(":");
+                                    int rec = ps.length > 1 ? Integer.parseInt(ps[1]) : AdbClient.getCurEotf();
+                                    int cll = ps.length > 2 ? Integer.parseInt(ps[2]) : 0;
+                                    int fall = ps.length > 3 ? Integer.parseInt(ps[3]) : 0;
+                                    sendJson(out, "{\"status\":\"ok\",\"type\":\"autoeotf\",\"val\":" + rec + ",\"maxCll\":" + cll + ",\"maxFall\":" + fall + "}");
+                                } else {
+                                    sendPqResult(out, "autoeotf", AdbClient.getCurEotf(), r);
+                                }
                             } else if ("bext".equals(type) && valStr != null) {
                                 int val = Integer.parseInt(valStr);
                                 String r = AdbClient.setBext(val);
-                                savePqPref("bext", val);
+                                savePqPref("bext_v2", val);
                                 sendPqResult(out, "bext", val, r);
                             } else if ("dither".equals(type) && valStr != null) {
                                 int val = Integer.parseInt(valStr);
@@ -372,7 +392,7 @@ public class ZoomService extends Service {
                             } else if ("whtext".equals(type) && valStr != null) {
                                 int val = Integer.parseInt(valStr);
                                 String r = AdbClient.setWhtext(val);
-                                savePqPref("whtext", AdbClient.getCurWhtext());
+                                savePqPref("whtext_v2", AdbClient.getCurWhtext());
                                 sendPqResult(out, "whtext", AdbClient.getCurWhtext(), r);
                             } else if ("10bit".equals(type)) {
                                 AdbClient.ensure10BitColorOutput();
@@ -392,6 +412,12 @@ public class ZoomService extends Service {
                         } else {
                             sendJson(out, "{\"status\":\"error\",\"msg\":\"" + escapeJson(r) + "\"}");
                         }
+                    } else if (path.startsWith("/api/hdrinfo")) {
+                        try {
+                            sendJson(out, AdbClient.getHdrInfoJson());
+                        } catch (Exception e) {
+                            sendJson(out, "{\"status\":\"error\",\"msg\":\"" + escapeJson(e.getMessage()) + "\"}");
+                        }
                     } else if (path.startsWith("/api/status")) {
                         sendJson(out, "{\"status\":\"ok\",\"service\":\"running\",\"port\":" + PORT +
                                 ",\"zoom\":" + AdbClient.getCurZoom() +
@@ -403,6 +429,7 @@ public class ZoomService extends Service {
                                 ",\"dnlp\":" + AdbClient.getCurDnlp() +
                                 ",\"cm\":" + AdbClient.getCurCm() +
                                 ",\"eotf\":" + AdbClient.getCurEotf() +
+                                ",\"gamut\":" + AdbClient.getCurGamut() +
                                 ",\"bext\":" + AdbClient.getCurBext() +
                                 ",\"dither\":" + AdbClient.getCurDither() +
                                 ",\"nr10\":" + AdbClient.getCurNr10() +
@@ -562,26 +589,48 @@ public class ZoomService extends Service {
         // BT.2390 Main Toggle
         sb.append("<button id=\"btn-bt2390\" class=\"btn-dnlp active\" onclick=\"toggleBt2390()\"><span>⚡ BT.2390 影院色调映射 (Ultra Punch 35点曲线)</span><span id=\"bt2390-txt\" class=\"status-tag\" style=\"background:#22c55e;color:#000;\">已开启</span></button>");
 
-        // EOTF Highlight Boost Slider & Pills
-        sb.append("<div class=\"pq-item\" style=\"margin-top:14px;\"><div class=\"pq-header\"><span class=\"pq-label\">✨ 高光动态爆发 (Highlight Boost)</span><div class=\"pq-controls\"><span id=\"val-eotf\" class=\"val-badge\">1.10x</span><button class=\"btn-rst\" onclick=\"setEotfPreset(110)\">↺ 黄金1.1x</button></div></div>");
-        sb.append("<div class=\"pill-grid\">");
-        sb.append("<button class=\"btn-pill\" id=\"pill-eotf-100\" onclick=\"setEotfPreset(100)\">1.00x 标准</button>");
-        sb.append("<button class=\"btn-pill active\" id=\"pill-eotf-110\" onclick=\"setEotfPreset(110)\">1.10x 推荐</button>");
-        sb.append("<button class=\"btn-pill\" id=\"pill-eotf-150\" onclick=\"setEotfPreset(150)\">1.50x 强力</button>");
-        sb.append("<button class=\"btn-pill\" id=\"pill-eotf-250\" onclick=\"setEotfPreset(250)\">2.50x 狂暴</button>");
+        // Live HDR Source Metadata Monitor
+        sb.append("<div style=\"margin-top:12px;background:#0f172a;border:1px solid #334155;border-radius:12px;padding:10px 12px;\">");
+        sb.append("<div style=\"display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;\">");
+        sb.append("<span style=\"font-size:12px;font-weight:700;color:#38bdf8;\">🎬 片源 HDR 元数据</span>");
+        sb.append("<div style=\"display:flex;gap:6px;\">");
+        sb.append("<button class=\"btn-rst\" onclick=\"refreshHdrInfo()\">🔄 读取片源</button>");
+        sb.append("<button class=\"btn-rst\" style=\"background:#0284c7;color:#fff;border-color:#38bdf8;\" onclick=\"autoMatchEotf()\">⚡ 自动匹配曝光</button>");
+        sb.append("</div></div>");
+        sb.append("<div id=\"hdr-meta-text\" style=\"font-size:11px;color:#cbd5e1;line-height:1.5;font-family:monospace;\">正在读取当前视频信号...</div>");
         sb.append("</div>");
-        sb.append("<input type=\"range\" id=\"range-eotf\" min=\"100\" max=\"250\" value=\"110\" step=\"1\" oninput=\"onSlideEotf(this.value)\">");
-        sb.append("<div class=\"range-labels\"><span>1.00x (原盘)</span><span>1.75x (强力)</span><span>2.50x (极限爆发)</span></div></div>");
+
+        // EOTF Linear Exposure Gain Slider & Pills
+        sb.append("<div class=\"pq-item\" style=\"margin-top:14px;\"><div class=\"pq-header\"><span class=\"pq-label\">✨ 线性曝光增益 (无损提亮·不涨饱和度)</span><div class=\"pq-controls\"><span id=\"val-eotf\" class=\"val-badge\">1.50x</span><button class=\"btn-rst\" onclick=\"setEotfPreset(150)\">↺ 默认1.5x</button></div></div>");
+        sb.append("<div class=\"pill-grid\">");
+        sb.append("<button class=\"btn-pill\" id=\"pill-eotf-100\" onclick=\"setEotfPreset(100)\">1.00x 原盘</button>");
+        sb.append("<button class=\"btn-pill active\" id=\"pill-eotf-150\" onclick=\"setEotfPreset(150)\">1.50x 影院</button>");
+        sb.append("<button class=\"btn-pill\" id=\"pill-eotf-200\" onclick=\"setEotfPreset(200)\">2.00x 暗片</button>");
+        sb.append("<button class=\"btn-pill\" id=\"pill-eotf-250\" onclick=\"setEotfPreset(250)\">2.50x 极暗</button>");
+        sb.append("</div>");
+        sb.append("<input type=\"range\" id=\"range-eotf\" min=\"100\" max=\"350\" value=\"150\" step=\"1\" oninput=\"onSlideEotf(this.value)\">");
+        sb.append("<div class=\"range-labels\"><span>1.00x (原盘1000nit)</span><span>2.00x (暗片提亮)</span><span>3.50x (极暗片源)</span></div></div>");
+
+        // Gamut Mapping Blend Slider & Pills
+        sb.append("<div class=\"pq-item\"><div class=\"pq-header\"><span class=\"pq-label\">🎨 色域映射强度 (P3 柔和 ↔ BT.2020)</span><div class=\"pq-controls\"><span id=\"val-gamut\" class=\"val-badge\">75%</span><button class=\"btn-rst\" onclick=\"setGamutPreset(75)\">↺ 均衡75%</button></div></div>");
+        sb.append("<div class=\"pill-grid\">");
+        sb.append("<button class=\"btn-pill\" id=\"pill-gamut-0\" onclick=\"setGamutPreset(0)\">0% P3柔和</button>");
+        sb.append("<button class=\"btn-pill\" id=\"pill-gamut-50\" onclick=\"setGamutPreset(50)\">50% 淡雅</button>");
+        sb.append("<button class=\"btn-pill active\" id=\"pill-gamut-75\" onclick=\"setGamutPreset(75)\">75% 均衡</button>");
+        sb.append("<button class=\"btn-pill\" id=\"pill-gamut-100\" onclick=\"setGamutPreset(100)\">100% 2020</button>");
+        sb.append("</div>");
+        sb.append("<input type=\"range\" id=\"range-gamut\" min=\"0\" max=\"100\" value=\"75\" step=\"1\" oninput=\"onSlideGamut(this.value)\">");
+        sb.append("<div class=\"range-labels\"><span>0% (DCI-P3 清淡)</span><span>75% (去黄正红均衡)</span><span>100% (满血BT.2020)</span></div></div>");
 
         // Black Extension Slider & Pills
-        sb.append("<div class=\"pq-item\"><div class=\"pq-header\"><span class=\"pq-label\">🌑 暗场黑位沉底 (Black Extension)</span><div class=\"pq-controls\"><span id=\"val-bext\" class=\"val-badge\">8</span><button class=\"btn-rst\" onclick=\"setBextPreset(8)\">↺ 默认 8</button></div></div>");
+        sb.append("<div class=\"pq-item\"><div class=\"pq-header\"><span class=\"pq-label\">🌑 暗场黑位沉底 (Black Extension)</span><div class=\"pq-controls\"><span id=\"val-bext\" class=\"val-badge\">0</span><button class=\"btn-rst\" onclick=\"setBextPreset(0)\">↺ 默认 0</button></div></div>");
         sb.append("<div class=\"pill-grid\">");
-        sb.append("<button class=\"btn-pill\" id=\"pill-bext-0\" onclick=\"setBextPreset(0)\">0 原生</button>");
-        sb.append("<button class=\"btn-pill active\" id=\"pill-bext-8\" onclick=\"setBextPreset(8)\">8 推荐</button>");
+        sb.append("<button class=\"btn-pill active\" id=\"pill-bext-0\" onclick=\"setBextPreset(0)\">0 原生</button>");
+        sb.append("<button class=\"btn-pill\" id=\"pill-bext-8\" onclick=\"setBextPreset(8)\">8 轻微</button>");
         sb.append("<button class=\"btn-pill\" id=\"pill-bext-24\" onclick=\"setBextPreset(24)\">24 深邃</button>");
         sb.append("<button class=\"btn-pill\" id=\"pill-bext-48\" onclick=\"setBextPreset(48)\">48 极黑</button>");
         sb.append("</div>");
-        sb.append("<input type=\"range\" id=\"range-bext\" min=\"0\" max=\"48\" value=\"8\" step=\"1\" oninput=\"onSlideBext(this.value)\">");
+        sb.append("<input type=\"range\" id=\"range-bext\" min=\"0\" max=\"48\" value=\"0\" step=\"1\" oninput=\"onSlideBext(this.value)\">");
         sb.append("<div class=\"range-labels\"><span>0 (关闭下潜)</span><span>24 (深邃纯黑)</span><span>48 (极限压黑)</span></div></div>");
 
         // BT.2390 Custom Fine-Tuning Sliders
@@ -593,9 +642,9 @@ public class ZoomService extends Service {
         sb.append("<input type=\"range\" id=\"range-sdrsat\" min=\"-30\" max=\"60\" value=\"0\" step=\"1\" oninput=\"onSlideHdr('sdrsat', this.value)\">");
         sb.append("<div class=\"range-labels\"><span>-30 (清淡护肤)</span><span>0 (BT.2020 标准)</span><span>+60 (浓郁艳丽)</span></div></div>");
 
-        sb.append("<div class=\"pq-item\"><div class=\"pq-header\"><span class=\"pq-label\">☀️ 白场高光动态拉伸 (软肩防过曝)</span><div class=\"pq-controls\"><span id=\"val-whtext\" class=\"val-badge\">16</span><button class=\"btn-rst\" onclick=\"setHdrParam('whtext', 16)\">↺ 默认 16</button></div></div>");
-        sb.append("<input type=\"range\" id=\"range-whtext\" min=\"0\" max=\"200\" value=\"16\" step=\"1\" oninput=\"onSlideHdr('whtext', this.value)\">");
-        sb.append("<div class=\"range-labels\"><span>0 (关闭)</span><span>64 (通透)</span><span>200 (软肩极限·不死白)</span></div></div>");
+        sb.append("<div class=\"pq-item\"><div class=\"pq-header\"><span class=\"pq-label\">☀️ 顶部高光软肩拉伸 (仅 &gt;560 高光·不碰肤色)</span><div class=\"pq-controls\"><span id=\"val-whtext\" class=\"val-badge\">0</span><button class=\"btn-rst\" onclick=\"setHdrParam('whtext', 0)\">↺ 默认 0</button></div></div>");
+        sb.append("<input type=\"range\" id=\"range-whtext\" min=\"0\" max=\"200\" value=\"0\" step=\"1\" oninput=\"onSlideHdr('whtext', this.value)\">");
+        sb.append("<div class=\"range-labels\"><span>0 (关闭·肤色零影响)</span><span>64 (高光通透)</span><span>200 (软肩极限)</span></div></div>");
 
         // VPP Dither & 10bit NR Grid
         sb.append("<div class=\"btn-grid\" style=\"margin-top:10px;\">");
@@ -687,8 +736,9 @@ public class ZoomService extends Service {
         sb.append("let bt2390Val = 1;");
         sb.append("let ditherVal = 1;");
         sb.append("let nr10Val = 1;");
-        sb.append("let eotfVal = 110;");
-        sb.append("let bextVal = 8;");
+        sb.append("let eotfVal = 150;");
+        sb.append("let gamutVal = 75;");
+        sb.append("let bextVal = 0;");
         sb.append("let currentDiagReport = '';");
         sb.append("const timers = {};");
         sb.append("function toast(msg, isErr){");
@@ -726,6 +776,46 @@ public class ZoomService extends Service {
         sb.append("  document.querySelectorAll('[id^=\"pill-eotf-\"]').forEach(p=>p.classList.remove('active'));");
         sb.append("  const p = document.getElementById('pill-eotf-'+v);");
         sb.append("  if(p) p.classList.add('active');");
+        sb.append("}");
+        sb.append("function onSlideGamut(v){");
+        sb.append("  gamutVal = parseInt(v);");
+        sb.append("  document.getElementById('val-gamut').textContent = gamutVal + '%';");
+        sb.append("  updateGamutPill(gamutVal);");
+        sb.append("  clearTimeout(timers['gamut']);");
+        sb.append("  timers['gamut']=setTimeout(()=>{");
+        sb.append("    fetch('/api/pq?type=gamut&val='+gamutVal).then(r=>r.json()).then(d=>d.status!=='ok'?toast('写入失败: '+(d.msg||''),true):toast('色域映射强度已设为 '+gamutVal+'%')).catch(e=>toast('设置失败', true));");
+        sb.append("  }, 60);");
+        sb.append("}");
+        sb.append("function setGamutPreset(v){");
+        sb.append("  setRangeVal('range-gamut', v);");
+        sb.append("  onSlideGamut(v);");
+        sb.append("}");
+        sb.append("function updateGamutPill(v){");
+        sb.append("  document.querySelectorAll('[id^=\"pill-gamut-\"]').forEach(p=>p.classList.remove('active'));");
+        sb.append("  const p = document.getElementById('pill-gamut-'+v);");
+        sb.append("  if(p) p.classList.add('active');");
+        sb.append("}");
+        sb.append("function refreshHdrInfo(){");
+        sb.append("  const el = document.getElementById('hdr-meta-text');");
+        sb.append("  el.textContent = '⏳ 正在抓取当前视频帧 SEI 元数据...';");
+        sb.append("  fetch('/api/hdrinfo').then(r=>r.json()).then(d=>{");
+        sb.append("    if(d.status!=='ok'){el.textContent='读取失败';return;}");
+        sb.append("    if(!d.isHdr){el.innerHTML='信号: <span style=\"color:#94a3b8;\">'+(d.signalDesc||'SDR / 未在播放')+'</span>';return;}");
+        sb.append("    let cll = d.cllPresent ? ('MaxCLL <b>'+d.maxCll+' nit</b> | MaxFALL <b>'+d.maxFall+' nit</b>') : '片源未携带 MaxCLL/MaxFALL 标签';");
+        sb.append("    el.innerHTML = '信号: <span style=\"color:#22c55e;\">'+d.signalDesc+'</span><br>亮度: <span style=\"color:#38bdf8;\">'+cll+'</span><br>推荐线性曝光: <b style=\"color:#facc15;\">'+(d.recEotf/100).toFixed(2)+'x ('+d.recEotf+'%)</b>';");
+        sb.append("  }).catch(()=>{el.textContent='读取元数据失败';});");
+        sb.append("}");
+        sb.append("function autoMatchEotf(){");
+        sb.append("  fetch('/api/pq?type=autoeotf').then(r=>r.json()).then(d=>{");
+        sb.append("    if(d.status!=='ok'){toast('自动匹配失败: '+(d.msg||''),true);return;}");
+        sb.append("    eotfVal = d.val;");
+        sb.append("    setRangeVal('range-eotf', eotfVal);");
+        sb.append("    const f = (eotfVal/100).toFixed(2)+'x';");
+        sb.append("    document.getElementById('val-eotf').textContent = f;");
+        sb.append("    updateEotfPill(eotfVal);");
+        sb.append("    refreshHdrInfo();");
+        sb.append("    toast('已按片源自动匹配曝光: '+f);");
+        sb.append("  }).catch(()=>toast('自动匹配失败', true));");
         sb.append("}");
         sb.append("function onSlideBext(v){");
         sb.append("  bextVal = parseInt(v);");
@@ -956,6 +1046,7 @@ public class ZoomService extends Service {
         sb.append("    if(d.dnlp!==undefined){setDnlpUI(d.dnlp);}");
         sb.append("    if(d.cm!==undefined){setCmUI(d.cm);}");
         sb.append("    if(d.eotf!==undefined){setRangeVal('range-eotf',d.eotf);document.getElementById('val-eotf').textContent=(d.eotf/100).toFixed(2)+'x';updateEotfPill(d.eotf);}");
+        sb.append("    if(d.gamut!==undefined){setRangeVal('range-gamut',d.gamut);document.getElementById('val-gamut').textContent=d.gamut+'%';updateGamutPill(d.gamut);}");
         sb.append("    if(d.bext!==undefined){setRangeVal('range-bext',d.bext);document.getElementById('val-bext').textContent=d.bext;updateBextPill(d.bext);}");
         sb.append("    if(d.dither!==undefined){setDitherUI(d.dither);}");
         sb.append("    if(d.nr10!==undefined){setNr10UI(d.nr10);}");
@@ -966,6 +1057,7 @@ public class ZoomService extends Service {
         sb.append("    if(d.zoom!==undefined){setZoomUI(d.zoom);}");
         sb.append("    if(d.mode!==undefined){document.querySelectorAll('.mode-btn').forEach(b=>b.classList.remove('active'));const mb=document.getElementById('btn-mode-'+d.mode);if(mb)mb.classList.add('active');}");
         sb.append("  }).catch(()=>{});");
+        sb.append("  refreshHdrInfo();");
         sb.append("});");
         sb.append("</script></body></html>");
         return sb.toString();

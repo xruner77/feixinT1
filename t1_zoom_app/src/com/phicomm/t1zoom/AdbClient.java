@@ -46,19 +46,20 @@ public class AdbClient {
     private static int curZoom = 100;
     private static int curMode = 0;
     private static int curBrightness = 0;
-    private static int curContrast = 35;
+    private static int curContrast = 0;
     private static int curSaturation = 0;
     private static int curHue = 0;
-    private static int curDnlp = 1;
+    private static int curDnlp = 0;
     private static int curCm = 0;
-    private static int curEotf = 110;
-    private static int curBext = 8;
+    private static int curEotf = 150;
+    private static int curBext = 0;
     private static int curDither = 1;
     private static int curNr10 = 1;
     private static int curBt2390 = 1;
     private static int curKneeFactor = 0;   // 0 to 256
     private static int curSdrSat = 0;       // -30 to 60
-    private static int curWhtext = 16;      // 0 to 200
+    private static int curWhtext = 0;       // 0 to 200
+    private static int curGamut = 75;       // 0(P3) to 100(BT.2020)
 
     public static int getCurZoom() { return curZoom; }
     public static int getCurMode() { return curMode; }
@@ -76,6 +77,7 @@ public class AdbClient {
     public static int getCurKneeFactor() { return curKneeFactor; }
     public static int getCurSdrSat() { return curSdrSat; }
     public static int getCurWhtext() { return curWhtext; }
+    public static int getCurGamut() { return curGamut; }
 
     public static void setCurBrightness(int b) { curBrightness = b; }
     public static void setCurContrast(int c) { curContrast = c; }
@@ -91,6 +93,7 @@ public class AdbClient {
     public static void setCurKneeFactor(int kf) { curKneeFactor = kf; }
     public static void setCurSdrSat(int ss) { curSdrSat = ss; }
     public static void setCurWhtext(int wt) { curWhtext = wt; }
+    public static void setCurGamut(int g) { curGamut = g; }
 
     // =========================================================================
     // Multi-Channel Adaptive Execution Engine
@@ -371,6 +374,29 @@ public class AdbClient {
                 reader.close();
                 fis.close();
                 if (line != null) return line.trim();
+            }
+        } catch (Exception ignored) {}
+
+        String out = execute("cat " + path + " 2>/dev/null").trim();
+        if (out.startsWith("ERR:")) return "";
+        return out;
+    }
+
+    public static String readSysfsAll(String path) {
+        try {
+            File f = new File(path);
+            if (f.exists() && f.canRead()) {
+                FileInputStream fis = new FileInputStream(f);
+                BufferedReader reader = new BufferedReader(new InputStreamReader(fis));
+                StringBuilder sb = new StringBuilder();
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    if (sb.length() > 0) sb.append("\n");
+                    sb.append(line);
+                }
+                reader.close();
+                fis.close();
+                return sb.toString().trim();
             }
         } catch (Exception ignored) {}
 
@@ -722,24 +748,20 @@ public class AdbClient {
         return false;
     }
 
-    private static int[] buildKnee289Array(int kneeFactor, int eotfBoostPct, int bext, int whtext) {
+    private static int[] buildKnee289Array(int kneeFactor, int bext, int whtext) {
         int kf = clipInt(kneeFactor, 0, 256);
         int bx = clipInt(bext, 0, 48);
         int wx = clipInt(whtext, 0, 200);
         int[] finalKnee = new int[35];
         for (int i = 0; i < 35; i++) {
             double v = KNEE_LINEAR[i] + (((KNEE_BT2390[i] - KNEE_LINEAR[i]) * kf) / 256.0);
-            if (wx > 0 && v > 256.0) {
-                double span = 1023.0 - 256.0;
-                double u = (v - 256.0) / span;
+            if (wx > 0 && v > 560.0) {
+                double span = 1023.0 - 560.0;
+                double u = (v - 560.0) / span;
                 if (u > 1.0) u = 1.0;
-                double a = wx / 40.0;
-                double lift = (a * u * (1.0 - u) / (1.0 + a * u)) * (u / (u + 0.35));
-                v = 256.0 + span * (u + lift);
-            }
-            if (eotfBoostPct > 100 && i >= 1) {
-                double boostGain = 1.0 + (eotfBoostPct - 100) / 300.0;
-                v = 16.0 + (v - 16.0) * boostGain;
+                double a = wx / 50.0;
+                double lift = (a * u * (1.0 - u) / (1.0 + a * u)) * (u / (u + 0.30));
+                v = 560.0 + span * (u + lift);
             }
             if (bx > 0 && i >= 1 && v < 512.0) {
                 double s = (512.0 - v) / 512.0;
@@ -762,7 +784,7 @@ public class AdbClient {
             int v = finalKnee[33] + (((finalKnee[34] - finalKnee[33]) * (i - 272)) >> 4);
             lut[i] = clipInt(v, 0, 1023);
         }
-        if (kf == 0 && eotfBoostPct <= 100 && bx == 0 && wx == 0) {
+        if (kf == 0 && bx == 0 && wx == 0) {
             lut[144] = 512;
         }
         return lut;
@@ -777,13 +799,28 @@ public class AdbClient {
         return sb.toString();
     }
 
-    private static String applyOetfLut(int kneeFactor, int eotfBoostPct, int bext, int whtext) {
-        int[] knee289 = buildKnee289Array(kneeFactor, eotfBoostPct, bext, whtext);
+    private static String applyOetfLut(int kneeFactor, int bext, int whtext) {
         int[] mapped = new int[289];
-        for (int i = 0; i < 289; i++) {
-            int v = OETF_289_GAMMA22[i];
-            int idx = clipInt(16 + ((v * 256) / 1023), 0, 288);
-            mapped[i] = knee289[idx];
+        if (kneeFactor == 0 && bext == 0 && whtext == 0) {
+            System.arraycopy(OETF_289_GAMMA22, 0, mapped, 0, 289);
+        } else {
+            int[] knee289 = buildKnee289Array(kneeFactor, bext, whtext);
+            for (int i = 0; i < 289; i++) {
+                int v = OETF_289_GAMMA22[i];
+                if (v <= 0) {
+                    mapped[i] = 0;
+                } else {
+                    int idx;
+                    if (v < 16) {
+                        idx = v;
+                    } else if (v <= 1008) {
+                        idx = 16 + (int) Math.round(((v - 16) * 256.0) / 992.0);
+                    } else {
+                        idx = 272 + (int) Math.round(((v - 1008) * 16.0) / 15.0);
+                    }
+                    mapped[i] = knee289[clipInt(idx, 0, 288)];
+                }
+            }
         }
         String hdrLut = formatLut289(mapped);
         if (curBt2390 == 1 && isHdrSignal()) {
@@ -801,21 +838,42 @@ public class AdbClient {
                 VECM + "knee_factor", "" + kneeFactor);
     }
 
+    private static final int[] BASE_P3 = {2509, -461, 0, -86, 2134, 0, -40, -161, 2249};
+    private static final int[] BASE_2020 = {3401, -1204, -149, -255, 2320, -17, -37, -206, 2291};
+
+    private static int[] getBlendedGamutBase(int gamutPct) {
+        int gp = clipInt(gamutPct, 0, 100);
+        double t = gp / 100.0;
+        int[] base = new int[9];
+        for (int i = 0; i < 9; i++) {
+            base[i] = (int) Math.round(BASE_P3[i] + (BASE_2020[i] - BASE_P3[i]) * t);
+        }
+        return base;
+    }
+
     public static String getEotfCoeff(int boostPct) {
-        boostPct = clipInt(boostPct, 100, 250);
+        return getEotfCoeff(boostPct, curGamut);
+    }
+
+    public static String getEotfCoeff(int boostPct, int gamutPct) {
+        boostPct = clipInt(boostPct, 100, 350);
         double factor = boostPct / 100.0;
-        // Exact ITU-R BT.2020 -> Rec.709 (D65) linear RGB matrix (denom=2048, row sums=2048)
-        int[] base = {3401, -1204, -149, -255, 2320, -17, -37, -206, 2291};
+        int[] base = getBlendedGamutBase(gamutPct);
+        int maxAbs = 0;
+        for (int v : base) {
+            int av = Math.abs(v);
+            if (av > maxAbs) maxAbs = av;
+        }
         int rs;
         double scale;
-        if (boostPct <= 120) {
-            rs = 1; // >>11 (denom 2048), max = 3401 * 1.20 = 4081 <= 4095
+        if (Math.round(maxAbs * factor) <= 4095) {
+            rs = 1; // >>11 (denom 2048)
             scale = factor;
-        } else if (boostPct <= 240) {
-            rs = 0; // >>10 (denom 1024), max = 3401 * 1.20 = 4081 <= 4095
+        } else if (Math.round(maxAbs * (factor / 2.0)) <= 4095) {
+            rs = 0; // >>10 (denom 1024)
             scale = factor / 2.0;
         } else {
-            rs = 7; // >>9  (denom 512, 3-bit signed -1), max = 3401 * 0.625 = 2126 <= 4095
+            rs = 7; // >>9  (denom 512, 3-bit signed -1)
             scale = factor / 4.0;
         }
         StringBuilder sb = new StringBuilder();
@@ -828,7 +886,7 @@ public class AdbClient {
     }
 
     public static void ensure10BitColorOutput() {
-        String cfg = readSysfs("/sys/class/amhdmitx/amhdmitx0/config");
+        String cfg = readSysfsAll("/sys/class/amhdmitx/amhdmitx0/config");
         if (!cfg.contains("cd = 5")) {
             writePq("/sys/class/amhdmitx/amhdmitx0/attr", "420,10bit");
             execAdbRaw("printf \"31183118\\n\" | /system/xbin/su 1000 sh -c \"echo 2160p60hz420 > /sys/class/display/mode\"");
@@ -836,20 +894,28 @@ public class AdbClient {
     }
 
     public static String setEotf(int boostPct) {
-        boostPct = clipInt(boostPct, 100, 250);
+        boostPct = clipInt(boostPct, 100, 350);
         curEotf = boostPct;
-        String coeff = getEotfCoeff(boostPct);
+        String coeff = getEotfCoeff(boostPct, curGamut);
         String r;
         if (curBt2390 == 1 && isHdrSignal()) {
-            r = writePq(VECM + "display_scale_factor", "2048", VECM + "video_eotf_coeff", coeff, VECM + "reload_mtx", "16");
+            r = writePq(VECM + "display_scale_factor", "2048", VECM + "hdr_flag", "0", VECM + "video_eotf_coeff", coeff, VECM + "reload_mtx", "16");
         } else {
-            r = writePq(VECM + "display_scale_factor", "2048", VECM + "video_eotf_coeff", coeff);
-        }
-        if (curBt2390 == 1) {
-            String lr = applyOetfLut(curKneeFactor, curEotf, curBext, curWhtext);
-            if (!"OK".equals(lr)) r = lr;
+            r = writePq(VECM + "display_scale_factor", "2048", VECM + "hdr_flag", "0", VECM + "video_eotf_coeff", coeff);
         }
         return res(r, boostPct);
+    }
+
+    public static String setGamut(int gamutPct) {
+        curGamut = clipInt(gamutPct, 0, 100);
+        String coeff = getEotfCoeff(curEotf, curGamut);
+        String r;
+        if (curBt2390 == 1 && isHdrSignal()) {
+            r = writePq(VECM + "display_scale_factor", "2048", VECM + "hdr_flag", "0", VECM + "video_eotf_coeff", coeff, VECM + "reload_mtx", "16");
+        } else {
+            r = writePq(VECM + "display_scale_factor", "2048", VECM + "hdr_flag", "0", VECM + "video_eotf_coeff", coeff);
+        }
+        return res(r, curGamut);
     }
 
     public static String setBext(int val) {
@@ -860,7 +926,7 @@ public class AdbClient {
                 VECM + "ve_dnlp_set_bext", "" + val,
                 VECM + "ve_dnlp_blkext", "" + val);
         if (curBt2390 == 1) {
-            String lr = applyOetfLut(curKneeFactor, curEotf, curBext, curWhtext);
+            String lr = applyOetfLut(curKneeFactor, curBext, curWhtext);
             if (!"OK".equals(lr)) r = lr;
         }
         return res(r, val);
@@ -880,14 +946,17 @@ public class AdbClient {
         curBt2390 = val;
         String r;
         if (val == 1) {
-            curDnlp = 1; // BT.2390 套餐内会开启 DNLP，保持状态一致
-            ensure10BitColorOutput();
-            writePq(VECM + "display_scale_factor", "2048", VECM + "hdr_mode", "2");
-            try { Thread.sleep(45); } catch (Exception ignored) {}
-            writePq(VECM + "hdr_mode", "1");
-            try { Thread.sleep(45); } catch (Exception ignored) {}
+            String curHm = readSysfs(VECM + "hdr_mode").trim();
+            if (!"1".equals(curHm)) {
+                writePq(VECM + "display_scale_factor", "2048", VECM + "hdr_mode", "2");
+                try { Thread.sleep(45); } catch (Exception ignored) {}
+                writePq(VECM + "hdr_mode", "1");
+                try { Thread.sleep(45); } catch (Exception ignored) {}
+            }
             String knee = "0,16,46,76,107,137,168,198,228,306,388,444,489,529,565,599,630,660,688,714,740,765,789,812,834,856,877,898,919,938,958,977,996,1014,1023";
             int dnlpWx = clipInt(curWhtext, 0, 64);
+            String dnlpHex = (curDnlp == 1) ? "0x1" : "0x0";
+            String dnlpFlag = (curDnlp == 1) ? "1" : "0";
             r = writePq(
                     VECM + "knee_setting", knee,
                     VECM + "knee_interpolation_mode", "1",
@@ -897,9 +966,9 @@ public class AdbClient {
                     VECM + "extra_sat_lut", "0,0",
                     VECM + "ve_dnlp_method", "3",
                     VECM + "dnlp_respond", "1",
-                    "/sys/class/amvecm/dnlp", "0x1",
-                    VECM + "dnlp_en", "1",
-                    VECM + "dnlp_en_2", "1",
+                    "/sys/class/amvecm/dnlp", dnlpHex,
+                    VECM + "dnlp_en", dnlpFlag,
+                    VECM + "dnlp_en_2", dnlpFlag,
                     VECM + "dnlp_adj_level", "8",
                     VECM + "ve_dnlp_adj_level", "8",
                     VECM + "ve_dnlp_strength", "255",
@@ -910,17 +979,17 @@ public class AdbClient {
                     VECM + "vpp_dith_en", "" + curDither,
                     "/sys/module/di/parameters/nr10bit_surpport", "" + curNr10,
                     VECM + "display_scale_factor", "2048",
-                    VECM + "video_eotf_coeff", getEotfCoeff(curEotf),
+                    VECM + "video_eotf_coeff", getEotfCoeff(curEotf, curGamut),
                     "/sys/class/amvecm/saturation_hue_pre", getEffectiveSaturation() + " " + curHue,
                     "/sys/class/video/contrast", "" + curContrast);
             if (isHdrSignal()) {
                 String mr = writePq(VECM + "reload_mtx", "16");
                 if (!"OK".equals(mr)) r = mr;
             }
-            String lr = applyOetfLut(curKneeFactor, curEotf, curBext, curWhtext);
+            String lr = applyOetfLut(curKneeFactor, curBext, curWhtext);
             if (!"OK".equals(lr)) r = lr;
         } else {
-            String lr = applyOetfLut(0, 100, 0, 0);
+            String lr = applyOetfLut(0, 0, 0);
             writePq(VECM + "display_scale_factor", "2048", VECM + "hdr_mode", "1");
             try { Thread.sleep(45); } catch (Exception ignored) {}
             r = writePq(
@@ -939,7 +1008,7 @@ public class AdbClient {
     /** 曲线介入强度 knee_factor (0 ~ 256) */
     public static String setKneeFactor(int val) {
         curKneeFactor = val;
-        return res(applyOetfLut(curKneeFactor, curEotf, curBext, curWhtext), val);
+        return res(applyOetfLut(curKneeFactor, curBext, curWhtext), val);
     }
 
     private static int getEffectiveSaturation() {
@@ -957,7 +1026,7 @@ public class AdbClient {
                 "/sys/class/amvecm/saturation_hue_pre", getEffectiveSaturation() + " " + curHue), curSdrSat);
     }
 
-    /** 白场高光动态拉伸 (软肩曲线 0 ~ 200，DNLP 寄存器封顶 64 防闪烁) */
+    /** 白场高光动态拉伸 (软肩曲线 0 ~ 200，仅 >560 高光，DNLP 寄存器封顶 64 防闪烁) */
     public static String setWhtext(int val) {
         curWhtext = clipInt(val, 0, 200);
         int dnlpWx = clipInt(curWhtext, 0, 64);
@@ -967,7 +1036,7 @@ public class AdbClient {
                 VECM + "ve_dnlp_whtext", "" + dnlpWx,
                 VECM + "ve_dnlp_set_wext", "" + dnlpWx);
         if (curBt2390 == 1) {
-            String lr = applyOetfLut(curKneeFactor, curEotf, curBext, curWhtext);
+            String lr = applyOetfLut(curKneeFactor, curBext, curWhtext);
             if (!"OK".equals(lr)) r = lr;
         }
         return res(r, curWhtext);
@@ -1073,12 +1142,13 @@ public class AdbClient {
                 String[] ep = e.split(",");
                 int c0 = Integer.parseInt(ep[0].trim());
                 int rs = (ep.length >= 10) ? Integer.parseInt(ep[9].trim()) : 1;
+                double c0Base = getBlendedGamutBase(curGamut)[0];
                 if (rs == 7) {
-                    curEotf = clipInt((int) Math.round(c0 * 400.0 / 3401.0), 100, 250);
+                    curEotf = clipInt((int) Math.round(c0 * 400.0 / c0Base), 100, 350);
                 } else if (rs == 0) {
-                    curEotf = clipInt((int) Math.round(c0 * 200.0 / 3401.0), 100, 250);
+                    curEotf = clipInt((int) Math.round(c0 * 200.0 / c0Base), 100, 350);
                 } else {
-                    curEotf = (c0 <= 3401) ? 100 : clipInt((int) Math.round(c0 * 100.0 / 3401.0), 100, 250);
+                    curEotf = (c0 <= c0Base) ? 100 : clipInt((int) Math.round(c0 * 100.0 / c0Base), 100, 350);
                 }
             }
         } catch (Exception ignored) {}
@@ -1111,6 +1181,130 @@ public class AdbClient {
                 }
             }
         } catch (Exception ignored) {}
+    }
+
+    // =========================================================================
+    // HDR SEI Metadata Reader & Auto Exposure
+    // =========================================================================
+
+    public static class HdrMetadata {
+        public boolean isHdr = false;
+        public int primariesCode = 0;
+        public int transferCode = 0;
+        public int matrixCode = 0;
+        public String signalDesc = "SDR / 未检测到视频";
+        public boolean seiPresent = false;
+        public String masterGamut = "未知";
+        public int masterMaxNits = 0;
+        public double masterMinNits = 0;
+        public boolean cllPresent = false;
+        public int maxCll = 0;
+        public int maxFall = 0;
+        public int recEotf = 150;
+    }
+
+    private static int parseHexAfter(String line, String key) {
+        int idx = line.indexOf(key);
+        if (idx < 0) return -1;
+        String sub = line.substring(idx + key.length()).trim();
+        String[] parts = sub.split("[,\\s]+");
+        if (parts.length == 0) return -1;
+        try {
+            return (int) Long.parseLong(parts[0].trim(), 16);
+        } catch (Exception e) {
+            return -1;
+        }
+    }
+
+    public static HdrMetadata readHdrMetadata() {
+        HdrMetadata m = new HdrMetadata();
+        try {
+            String sigStr = readSysfs(VECM + "cur_signal_type").trim();
+            if (!sigStr.isEmpty()) {
+                long sig = Long.parseLong(sigStr);
+                m.primariesCode = (int) ((sig >> 16) & 0xff);
+                m.transferCode = (int) ((sig >> 8) & 0xff);
+                m.matrixCode = (int) (sig & 0xff);
+                m.isHdr = (m.primariesCode == 9 || m.transferCode == 16)
+                        && (m.transferCode == 16 || m.transferCode == 14 || m.transferCode == 18);
+                String pName = (m.primariesCode == 9) ? "BT.2020" : ((m.primariesCode == 1) ? "BT.709" : ("P" + m.primariesCode));
+                String tName = (m.transferCode == 16) ? "HDR10 PQ" : ((m.transferCode == 18) ? "HLG" : ((m.transferCode == 1) ? "SDR 709" : ("T" + m.transferCode)));
+                m.signalDesc = pName + " / " + tName;
+            }
+        } catch (Exception ignored) {}
+
+        // Read natural HEVC decoder SEI logs directly from dmesg (never touch /sys/class/amvecm/hdr_dbg due to kernel UAF bug)
+        if (m.isHdr) {
+            String cmd = "dmesg | grep -E 'init_buf_spec2|max_pa_cll' | tail -n 30";
+            String log = execLocal(new String[]{"sh", "-c", cmd});
+            if (log == null || (!log.contains("max_pa_cll") && !log.contains("init_buf_spec2"))) {
+                String rootLog = execRoot(cmd);
+                if (rootLog != null && !rootLog.startsWith("ERR:")) {
+                    log = rootLog;
+                }
+            }
+            if (log != null && log.contains("max_pa_cll")) {
+                String[] lines = log.split("\n");
+                int startIdx = 0;
+                for (int i = lines.length - 1; i >= 0; i--) {
+                    if (lines[i].contains("init_buf_spec2")) {
+                        startIdx = i + 1;
+                        break;
+                    }
+                }
+                for (int i = lines.length - 1; i >= startIdx; i--) {
+                    String ln = lines[i];
+                    if (ln.contains("max cll =") && ln.contains("max_pa_cll =")) {
+                        int c = parseHexAfter(ln, "max cll =");
+                        int f = parseHexAfter(ln, "max_pa_cll =");
+                        if (c > 0) m.maxCll = c;
+                        if (f > 0) m.maxFall = f;
+                        m.cllPresent = (m.maxCll > 0 || m.maxFall > 0);
+                        break;
+                    }
+                }
+            }
+        }
+
+        if (!m.isHdr) {
+            m.recEotf = 100;
+        } else if (!m.cllPresent) {
+            m.recEotf = 115;
+        } else {
+            double refNits = (m.maxCll >= 30 && m.maxCll <= 10000) ? m.maxCll : 1000.0;
+            double effNits = (m.maxFall >= 15 && m.maxFall < refNits)
+                    ? (0.65 * refNits + 0.35 * (m.maxFall * 3.0))
+                    : refNits;
+            double gain = Math.sqrt(750.0 / Math.max(effNits, 40.0));
+            m.recEotf = clipInt((int) (Math.round(gain * 20.0) * 5), 100, 320);
+        }
+        return m;
+    }
+
+    public static String getHdrInfoJson() {
+        HdrMetadata m = readHdrMetadata();
+        return "{" +
+                "\"status\":\"ok\"" +
+                ",\"isHdr\":" + m.isHdr +
+                ",\"signalDesc\":\"" + escapeJson(m.signalDesc) + "\"" +
+                ",\"seiPresent\":" + m.seiPresent +
+                ",\"masterGamut\":\"" + escapeJson(m.masterGamut) + "\"" +
+                ",\"masterMaxNits\":" + m.masterMaxNits +
+                ",\"masterMinNits\":" + m.masterMinNits +
+                ",\"cllPresent\":" + m.cllPresent +
+                ",\"maxCll\":" + m.maxCll +
+                ",\"maxFall\":" + m.maxFall +
+                ",\"recEotf\":" + m.recEotf +
+                "}";
+    }
+
+    public static String applyAutoEotf() {
+        HdrMetadata m = readHdrMetadata();
+        String r = setEotf(m.recEotf);
+        if (r != null && r.startsWith("OK")) {
+            return "OK:" + m.recEotf + ":" + m.maxCll + ":" + m.maxFall;
+        }
+        return r;
     }
 
     // =========================================================================
