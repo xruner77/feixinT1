@@ -50,15 +50,15 @@ public class AdbClient {
     private static int curSaturation = 0;
     private static int curHue = 0;
     private static int curDnlp = 1;
-    private static int curCm = 1;
+    private static int curCm = 0;
     private static int curEotf = 110;
     private static int curBext = 8;
     private static int curDither = 1;
     private static int curNr10 = 1;
     private static int curBt2390 = 1;
     private static int curKneeFactor = 0;   // 0 to 256
-    private static int curSdrSat = 25;      // 0 to 100
-    private static int curWhtext = 16;      // 0 to 128
+    private static int curSdrSat = 0;       // -30 to 60
+    private static int curWhtext = 16;      // 0 to 200
 
     public static int getCurZoom() { return curZoom; }
     public static int getCurMode() { return curMode; }
@@ -725,17 +725,21 @@ public class AdbClient {
     private static int[] buildKnee289Array(int kneeFactor, int eotfBoostPct, int bext, int whtext) {
         int kf = clipInt(kneeFactor, 0, 256);
         int bx = clipInt(bext, 0, 48);
-        int wx = clipInt(whtext, 0, 128);
+        int wx = clipInt(whtext, 0, 200);
         int[] finalKnee = new int[35];
         for (int i = 0; i < 35; i++) {
             double v = KNEE_LINEAR[i] + (((KNEE_BT2390[i] - KNEE_LINEAR[i]) * kf) / 256.0);
+            if (wx > 0 && v > 256.0) {
+                double span = 1023.0 - 256.0;
+                double u = (v - 256.0) / span;
+                if (u > 1.0) u = 1.0;
+                double a = wx / 40.0;
+                double lift = (a * u * (1.0 - u) / (1.0 + a * u)) * (u / (u + 0.35));
+                v = 256.0 + span * (u + lift);
+            }
             if (eotfBoostPct > 100 && i >= 1) {
                 double boostGain = 1.0 + (eotfBoostPct - 100) / 300.0;
                 v = 16.0 + (v - 16.0) * boostGain;
-            }
-            if (wx > 0 && v > 384.0) {
-                double t = (v - 384.0) / (1023.0 - 384.0);
-                v += wx * 1.5 * t;
             }
             if (bx > 0 && i >= 1 && v < 512.0) {
                 double s = (512.0 - v) / 512.0;
@@ -800,9 +804,20 @@ public class AdbClient {
     public static String getEotfCoeff(int boostPct) {
         boostPct = clipInt(boostPct, 100, 250);
         double factor = boostPct / 100.0;
-        int[] base = {2509, -461, 0, -86, 2134, 0, -40, -161, 2249};
-        int rs = (boostPct > 150) ? 0 : 1;
-        double scale = (rs == 0) ? (factor / 2.0) : factor;
+        // Exact ITU-R BT.2020 -> Rec.709 (D65) linear RGB matrix (denom=2048, row sums=2048)
+        int[] base = {3401, -1204, -149, -255, 2320, -17, -37, -206, 2291};
+        int rs;
+        double scale;
+        if (boostPct <= 120) {
+            rs = 1; // >>11 (denom 2048), max = 3401 * 1.20 = 4081 <= 4095
+            scale = factor;
+        } else if (boostPct <= 240) {
+            rs = 0; // >>10 (denom 1024), max = 3401 * 1.20 = 4081 <= 4095
+            scale = factor / 2.0;
+        } else {
+            rs = 7; // >>9  (denom 512, 3-bit signed -1), max = 3401 * 0.625 = 2126 <= 4095
+            scale = factor / 4.0;
+        }
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < base.length; i++) {
             int val = clipInt((int) Math.round(base[i] * scale), -4095, 4095);
@@ -872,13 +887,14 @@ public class AdbClient {
             writePq(VECM + "hdr_mode", "1");
             try { Thread.sleep(45); } catch (Exception ignored) {}
             String knee = "0,16,46,76,107,137,168,198,228,306,388,444,489,529,565,599,630,660,688,714,740,765,789,812,834,856,877,898,919,938,958,977,996,1014,1023";
+            int dnlpWx = clipInt(curWhtext, 0, 64);
             r = writePq(
                     VECM + "knee_setting", knee,
                     VECM + "knee_interpolation_mode", "1",
                     VECM + "range_control", "0",
-                    VECM + "sdr_saturation_offset", "" + curSdrSat,
-                    VECM + "hdr_flag", "11",
-                    VECM + "extra_sat_lut", curSdrSat + "," + curSdrSat,
+                    VECM + "sdr_saturation_offset", "0",
+                    VECM + "hdr_flag", "0",
+                    VECM + "extra_sat_lut", "0,0",
                     VECM + "ve_dnlp_method", "3",
                     VECM + "dnlp_respond", "1",
                     "/sys/class/amvecm/dnlp", "0x1",
@@ -887,8 +903,8 @@ public class AdbClient {
                     VECM + "dnlp_adj_level", "8",
                     VECM + "ve_dnlp_adj_level", "8",
                     VECM + "ve_dnlp_strength", "255",
-                    VECM + "ve_dnlp_whtext", "" + curWhtext,
-                    VECM + "ve_dnlp_set_wext", "" + curWhtext,
+                    VECM + "ve_dnlp_whtext", "" + dnlpWx,
+                    VECM + "ve_dnlp_set_wext", "" + dnlpWx,
                     VECM + "ve_dnlp_blkext", "" + curBext,
                     VECM + "ve_dnlp_set_bext", "" + curBext,
                     VECM + "vpp_dith_en", "" + curDither,
@@ -927,33 +943,34 @@ public class AdbClient {
     }
 
     private static int getEffectiveSaturation() {
-        int extra = (curBt2390 == 1 && isHdrSignal()) ? (curSdrSat * 2 / 5) : 0;
+        int extra = (curBt2390 == 1 && isHdrSignal()) ? Math.round(curSdrSat * 0.4f) : 0;
         return clipInt(curSaturation + extra, -128, 127);
     }
 
-    /** HDR 广色域转 SDR 饱和度补偿 sdr_saturation_offset (0 ~ 100) */
+    /** HDR 广色域转 SDR 饱和度微调 (-30 ~ 60) */
     public static String setSdrSat(int val) {
-        curSdrSat = val;
+        curSdrSat = clipInt(val, -30, 60);
         return res(writePq(
-                VECM + "sdr_saturation_offset", "" + val,
-                VECM + "hdr_flag", "11",
-                VECM + "extra_sat_lut", val + "," + val,
-                "/sys/class/amvecm/saturation_hue_pre", getEffectiveSaturation() + " " + curHue), val);
+                VECM + "sdr_saturation_offset", "0",
+                VECM + "hdr_flag", "0",
+                VECM + "extra_sat_lut", "0,0",
+                "/sys/class/amvecm/saturation_hue_pre", getEffectiveSaturation() + " " + curHue), curSdrSat);
     }
 
-    /** 白场高光动态拉伸 ve_dnlp_whtext (0 ~ 128) */
+    /** 白场高光动态拉伸 (软肩曲线 0 ~ 200，DNLP 寄存器封顶 64 防闪烁) */
     public static String setWhtext(int val) {
-        curWhtext = val;
+        curWhtext = clipInt(val, 0, 200);
+        int dnlpWx = clipInt(curWhtext, 0, 64);
         String r = writePq(
                 VECM + "ve_dnlp_method", "3",
                 VECM + "dnlp_respond", "1",
-                VECM + "ve_dnlp_whtext", "" + val,
-                VECM + "ve_dnlp_set_wext", "" + val);
+                VECM + "ve_dnlp_whtext", "" + dnlpWx,
+                VECM + "ve_dnlp_set_wext", "" + dnlpWx);
         if (curBt2390 == 1) {
             String lr = applyOetfLut(curKneeFactor, curEotf, curBext, curWhtext);
             if (!"OK".equals(lr)) r = lr;
         }
-        return res(r, val);
+        return res(r, curWhtext);
     }
 
     public static String setSaturation(int val) {
@@ -1031,10 +1048,6 @@ public class AdbClient {
             }
         } catch (Exception ignored) {}
         try {
-            String ssat = readSysfs("/sys/module/am_vecm/parameters/sdr_saturation_offset");
-            if (!ssat.isEmpty()) curSdrSat = Integer.parseInt(ssat.trim());
-        } catch (Exception ignored) {}
-        try {
             String s = readSysfs("/sys/class/amvecm/saturation_hue_pre");
             String[] parts = s.split("\\s+");
             if (parts.length > 0) curSaturation = Integer.parseInt(parts[0]);
@@ -1060,10 +1073,12 @@ public class AdbClient {
                 String[] ep = e.split(",");
                 int c0 = Integer.parseInt(ep[0].trim());
                 int rs = (ep.length >= 10) ? Integer.parseInt(ep[9].trim()) : 1;
-                if (rs == 0) {
-                    curEotf = clipInt((int) Math.round(c0 * 200.0 / 2509.0), 100, 250);
+                if (rs == 7) {
+                    curEotf = clipInt((int) Math.round(c0 * 400.0 / 3401.0), 100, 250);
+                } else if (rs == 0) {
+                    curEotf = clipInt((int) Math.round(c0 * 200.0 / 3401.0), 100, 250);
                 } else {
-                    curEotf = (c0 <= 2509) ? 100 : clipInt((int) Math.round(c0 * 100.0 / 2509.0), 100, 250);
+                    curEotf = (c0 <= 3401) ? 100 : clipInt((int) Math.round(c0 * 100.0 / 3401.0), 100, 250);
                 }
             }
         } catch (Exception ignored) {}

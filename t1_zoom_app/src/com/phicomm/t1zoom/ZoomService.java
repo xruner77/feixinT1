@@ -54,15 +54,15 @@ public class ZoomService extends Service {
             final int s = prefs.getInt("saturation", 0);
             final int h = prefs.getInt("hue", 0);
             final int d = prefs.getInt("dnlp", 1);
-            final int cm = prefs.getInt("cm", 1);
+            final int cm = prefs.getInt("cm_v2", 0);
             final int eotf = Math.min(250, prefs.getInt("eotf", 110));
             final int bext = prefs.getInt("bext", 8);
             final int dither = prefs.getInt("dither", 1);
             final int nr10 = prefs.getInt("nr10", 1);
             final int bt2390 = prefs.getInt("bt2390", 1);
             final int kfactor = prefs.getInt("kfactor_v2", 0);
-            final int sdrsat = prefs.getInt("sdrsat_v2", 25);
-            final int whtext = prefs.getInt("whtext", 16);
+            final int sdrsat = Math.max(-30, Math.min(60, prefs.getInt("sdrsat_v3", 0)));
+            final int whtext = Math.max(0, Math.min(200, prefs.getInt("whtext", 16)));
 
             // Pre-set in-memory tracking so status API is instantly accurate
             AdbClient.setCurBrightness(b);
@@ -301,7 +301,7 @@ public class ZoomService extends Service {
                                     savePqPref("saturation", 0);
                                     savePqPref("hue", 0);
                                     savePqPref("dnlp", 0);
-                                    savePqPref("cm", 0);
+                                    savePqPref("cm_v2", 0);
                                 }
                                 sendJson(out, "{\"status\":\"ok\",\"action\":\"reset\",\"item\":\"" + item + "\"}");
                             } else if ("brightness".equals(type) && valStr != null) {
@@ -332,7 +332,7 @@ public class ZoomService extends Service {
                             } else if ("cm".equals(type) && valStr != null) {
                                 int val = Integer.parseInt(valStr);
                                 String r = AdbClient.setCm(val);
-                                savePqPref("cm", val);
+                                savePqPref("cm_v2", val);
                                 sendPqResult(out, "cm", val, r);
                             } else if ("eotf".equals(type) && valStr != null) {
                                 int val = Integer.parseInt(valStr);
@@ -367,13 +367,13 @@ public class ZoomService extends Service {
                             } else if ("sdrsat".equals(type) && valStr != null) {
                                 int val = Integer.parseInt(valStr);
                                 String r = AdbClient.setSdrSat(val);
-                                savePqPref("sdrsat_v2", val);
-                                sendPqResult(out, "sdrsat", val, r);
+                                savePqPref("sdrsat_v3", AdbClient.getCurSdrSat());
+                                sendPqResult(out, "sdrsat", AdbClient.getCurSdrSat(), r);
                             } else if ("whtext".equals(type) && valStr != null) {
                                 int val = Integer.parseInt(valStr);
                                 String r = AdbClient.setWhtext(val);
-                                savePqPref("whtext", val);
-                                sendPqResult(out, "whtext", val, r);
+                                savePqPref("whtext", AdbClient.getCurWhtext());
+                                sendPqResult(out, "whtext", AdbClient.getCurWhtext(), r);
                             } else if ("10bit".equals(type)) {
                                 AdbClient.ensure10BitColorOutput();
                                 sendJson(out, "{\"status\":\"ok\",\"type\":\"10bit\"}");
@@ -589,13 +589,13 @@ public class ZoomService extends Service {
         sb.append("<input type=\"range\" id=\"range-kfactor\" min=\"0\" max=\"256\" value=\"0\" step=\"1\" oninput=\"onSlideHdr('kfactor', this.value)\">");
         sb.append("<div class=\"range-labels\"><span>0 (默认线性)</span><span>128 (适中融合)</span><span>256 (满血BT.2390)</span></div></div>");
 
-        sb.append("<div class=\"pq-item\"><div class=\"pq-header\"><span class=\"pq-label\">🎨 HDR➔SDR 饱和度补偿</span><div class=\"pq-controls\"><span id=\"val-sdrsat\" class=\"val-badge\">25</span><button class=\"btn-rst\" onclick=\"setHdrParam('sdrsat', 25)\">↺ 默认 25</button></div></div>");
-        sb.append("<input type=\"range\" id=\"range-sdrsat\" min=\"0\" max=\"100\" value=\"25\" step=\"1\" oninput=\"onSlideHdr('sdrsat', this.value)\">");
-        sb.append("<div class=\"range-labels\"><span>0 (无补偿)</span><span>25 (默认补偿)</span><span>100 (浓郁艳丽)</span></div></div>");
+        sb.append("<div class=\"pq-item\"><div class=\"pq-header\"><span class=\"pq-label\">🎨 HDR➔SDR 饱和度微调</span><div class=\"pq-controls\"><span id=\"val-sdrsat\" class=\"val-badge\">0</span><button class=\"btn-rst\" onclick=\"setHdrParam('sdrsat', 0)\">↺ 默认 0</button></div></div>");
+        sb.append("<input type=\"range\" id=\"range-sdrsat\" min=\"-30\" max=\"60\" value=\"0\" step=\"1\" oninput=\"onSlideHdr('sdrsat', this.value)\">");
+        sb.append("<div class=\"range-labels\"><span>-30 (清淡护肤)</span><span>0 (BT.2020 标准)</span><span>+60 (浓郁艳丽)</span></div></div>");
 
-        sb.append("<div class=\"pq-item\"><div class=\"pq-header\"><span class=\"pq-label\">☀️ 白场高光动态拉伸</span><div class=\"pq-controls\"><span id=\"val-whtext\" class=\"val-badge\">16</span><button class=\"btn-rst\" onclick=\"setHdrParam('whtext', 16)\">↺ 默认 16</button></div></div>");
-        sb.append("<input type=\"range\" id=\"range-whtext\" min=\"0\" max=\"128\" value=\"16\" step=\"1\" oninput=\"onSlideHdr('whtext', this.value)\">");
-        sb.append("<div class=\"range-labels\"><span>0 (关闭拉伸)</span><span>16 (黄金推荐)</span><span>128 (极限提亮)</span></div></div>");
+        sb.append("<div class=\"pq-item\"><div class=\"pq-header\"><span class=\"pq-label\">☀️ 白场高光动态拉伸 (软肩防过曝)</span><div class=\"pq-controls\"><span id=\"val-whtext\" class=\"val-badge\">16</span><button class=\"btn-rst\" onclick=\"setHdrParam('whtext', 16)\">↺ 默认 16</button></div></div>");
+        sb.append("<input type=\"range\" id=\"range-whtext\" min=\"0\" max=\"200\" value=\"16\" step=\"1\" oninput=\"onSlideHdr('whtext', this.value)\">");
+        sb.append("<div class=\"range-labels\"><span>0 (关闭)</span><span>64 (通透)</span><span>200 (软肩极限·不死白)</span></div></div>");
 
         // VPP Dither & 10bit NR Grid
         sb.append("<div class=\"btn-grid\" style=\"margin-top:10px;\">");
@@ -647,10 +647,10 @@ public class ZoomService extends Service {
 
         // CM2 Color Management (Off + 3 Levels)
         sb.append("<div class=\"pq-item\" style=\"margin-top:12px;margin-bottom:4px;\">");
-        sb.append("<div class=\"pq-header\"><span class=\"pq-label\">🎭 CM2 色彩管理 (6色校正与肤色保护)</span><div class=\"pq-controls\"><span id=\"val-cm\" class=\"val-badge\">1档 自然</span></div></div>");
+        sb.append("<div class=\"pq-header\"><span class=\"pq-label\">🎭 CM2 色彩管理 (6色校正与肤色保护)</span><div class=\"pq-controls\"><span id=\"val-cm\" class=\"val-badge\">关闭</span></div></div>");
         sb.append("<div class=\"pill-grid\">");
-        sb.append("<button class=\"btn-pill\" id=\"pill-cm-0\" onclick=\"setCmLevel(0)\">关闭</button>");
-        sb.append("<button class=\"btn-pill active\" id=\"pill-cm-1\" onclick=\"setCmLevel(1)\">1档 自然</button>");
+        sb.append("<button class=\"btn-pill active\" id=\"pill-cm-0\" onclick=\"setCmLevel(0)\">关闭</button>");
+        sb.append("<button class=\"btn-pill\" id=\"pill-cm-1\" onclick=\"setCmLevel(1)\">1档 自然</button>");
         sb.append("<button class=\"btn-pill\" id=\"pill-cm-2\" onclick=\"setCmLevel(2)\">2档 鲜艳</button>");
         sb.append("<button class=\"btn-pill\" id=\"pill-cm-3\" onclick=\"setCmLevel(3)\">3档 艳丽</button>");
         sb.append("</div></div>");
@@ -745,13 +745,14 @@ public class ZoomService extends Service {
         sb.append("  const p = document.getElementById('pill-bext-'+v);");
         sb.append("  if(p) p.classList.add('active');");
         sb.append("}");
-        sb.append("function getHdrName(t){if(t==='kfactor')return '曲线介入强度';if(t==='sdrsat')return '饱和度补偿';if(t==='whtext')return '白场动态拉伸';return t;}");
+        sb.append("function getHdrName(t){if(t==='kfactor')return '曲线介入强度';if(t==='sdrsat')return '饱和度微调';if(t==='whtext')return '白场动态拉伸';return t;}");
         sb.append("function onSlideHdr(type, val){");
         sb.append("  const n = parseInt(val);");
-        sb.append("  document.getElementById('val-'+type).textContent = n;");
+        sb.append("  const disp = (type==='sdrsat') ? fmtVal(n) : n;");
+        sb.append("  document.getElementById('val-'+type).textContent = disp;");
         sb.append("  clearTimeout(timers[type]);");
         sb.append("  timers[type]=setTimeout(()=>{");
-        sb.append("    fetch('/api/pq?type='+type+'&val='+n).then(r=>r.json()).then(d=>d.status!=='ok'?toast('写入失败: '+(d.msg||''),true):toast(getHdrName(type)+' 已设为 '+n)).catch(e=>toast('设置失败', true));");
+        sb.append("    fetch('/api/pq?type='+type+'&val='+n).then(r=>r.json()).then(d=>d.status!=='ok'?toast('写入失败: '+(d.msg||''),true):toast(getHdrName(type)+' 已设为 '+disp)).catch(e=>toast('设置失败', true));");
         sb.append("  }, 60);");
         sb.append("}");
         sb.append("function setHdrParam(type, val){");
@@ -960,7 +961,7 @@ public class ZoomService extends Service {
         sb.append("    if(d.nr10!==undefined){setNr10UI(d.nr10);}");
         sb.append("    if(d.bt2390!==undefined){setBt2390UI(d.bt2390);}");
         sb.append("    if(d.kfactor!==undefined){setRangeVal('range-kfactor',d.kfactor);document.getElementById('val-kfactor').textContent=d.kfactor;}");
-        sb.append("    if(d.sdrsat!==undefined){setRangeVal('range-sdrsat',d.sdrsat);document.getElementById('val-sdrsat').textContent=d.sdrsat;}");
+        sb.append("    if(d.sdrsat!==undefined){setRangeVal('range-sdrsat',d.sdrsat);document.getElementById('val-sdrsat').textContent=fmtVal(d.sdrsat);}");
         sb.append("    if(d.whtext!==undefined){setRangeVal('range-whtext',d.whtext);document.getElementById('val-whtext').textContent=d.whtext;}");
         sb.append("    if(d.zoom!==undefined){setZoomUI(d.zoom);}");
         sb.append("    if(d.mode!==undefined){document.querySelectorAll('.mode-btn').forEach(b=>b.classList.remove('active'));const mb=document.getElementById('btn-mode-'+d.mode);if(mb)mb.classList.add('active');}");

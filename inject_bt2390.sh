@@ -17,7 +17,9 @@ echo 0,16,46,76,107,137,168,198,228,306,388,444,489,529,565,599,630,660,688,714,
 echo 1 > /sys/module/am_vecm/parameters/knee_interpolation_mode
 echo 0 > /sys/module/am_vecm/parameters/knee_factor
 echo 0 > /sys/module/am_vecm/parameters/range_control
-echo 25 > /sys/module/am_vecm/parameters/sdr_saturation_offset
+echo 0 > /sys/module/am_vecm/parameters/hdr_flag
+echo 0 > /sys/module/am_vecm/parameters/sdr_saturation_offset
+echo 0,0 > /sys/module/am_vecm/parameters/extra_sat_lut
 
 # 4. 全开硬件直方图与白场/黑场拉伸 (DNLP v3)
 echo 3 > /sys/module/am_vecm/parameters/ve_dnlp_method
@@ -34,7 +36,7 @@ echo 8 > /sys/module/am_vecm/parameters/ve_dnlp_blkext
 echo 8 > /sys/module/am_vecm/parameters/ve_dnlp_set_bext
 
 # 5. 高光放大 1.10x 矩阵系数 (VPP_LUT_OETF=8, VPP_MATRIX_EOTF=16)
-echo "2760,-507,0,-95,2347,0,-44,-177,2474,1" > /sys/module/am_vecm/parameters/video_eotf_coeff
+echo "3741,-1324,-164,-281,2552,-19,-41,-227,2520,1" > /sys/module/am_vecm/parameters/video_eotf_coeff
 echo 8 > /sys/module/am_vecm/parameters/reload_lut
 echo 16 > /sys/module/am_vecm/parameters/reload_mtx
 
